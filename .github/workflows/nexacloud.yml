@@ -6,24 +6,23 @@ on:
   repository_dispatch:
     types: [nexacloud-redeploy]
 permissions:
-  id-token: write
   contents: read
   pull-requests: write
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    env:
+      NEXACLOUD_TOKEN: ${{ secrets.NEXACLOUD_TOKEN }}
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ github.event.client_payload.ref || github.ref }}" }
       - name: Load settings and environment variables
         run: |
-          OIDC=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://app.nexaclouds.online" | jq -r .value)
           for i in $(seq 1 40); do
-            res=$(curl -sS -H "Authorization: Bearer $OIDC" "https://app.nexaclouds.online/api/deploy/cfnew-node-wei/env")
+            res=$(curl -sS -H "Authorization: Bearer $NEXACLOUD_TOKEN" "https://app.nexaclouds.online/api/deploy/cfnew-node-wei/env")
             if [ "$(echo "$res" | jq -r '.wait // false')" != "true" ]; then break; fi
             echo "::notice::$(echo "$res" | jq -r '.message')"
             sleep 15
-            OIDC=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://app.nexaclouds.online" | jq -r .value)
           done
           vars=$(echo "$res" | jq -c '.vars // {}')
           echo "$res" | jq 'del(.vars)' || echo "$res"
@@ -54,16 +53,14 @@ jobs:
           done
           docker buildx build --load --secret id=ncenv,src="$RUNNER_TEMP/nc.env" "${ARGS[@]}" -t nexacloud-app:build -f "$DF" .
           CFG=$(jq -cn --argjson n "$(cat nexacloud.json 2>/dev/null || echo null)" --argjson v "$(cat vercel.json 2>/dev/null || echo null)" '{nexacloud:$n,vercel:$v}' | base64 -w0)
-          OIDC=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://app.nexaclouds.online" | jq -r .value)
-          res=$(curl --fail-with-body -sS -X POST "https://app.nexaclouds.online/api/deploy/cfnew-node-wei/server?image=1" -H "Authorization: Bearer $OIDC")
+          res=$(curl --fail-with-body -sS -X POST "https://app.nexaclouds.online/api/deploy/cfnew-node-wei/server?image=1" -H "Authorization: Bearer $NEXACLOUD_TOKEN")
           id=$(echo "$res" | jq -r .deploymentId)
           echo "Sending the image to NexaCloud (deployment $id)"
           docker save nexacloud-app:build | gzip -1 | curl --fail-with-body -sS -X POST -T - "$(echo "$res" | jq -r .uploadUrl)" -H "x-nc-deployment: $id" -H "x-nc-ticket: $(echo "$res" | jq -r .ticket)" -H "x-nc-config: $CFG" -H "content-type: application/gzip"
           echo
           for i in $(seq 1 60); do
             sleep 5
-            OIDC=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://app.nexaclouds.online" | jq -r .value)
-            st=$(curl -sS "https://app.nexaclouds.online/api/deploy/cfnew-node-wei/server?id=$id" -H "Authorization: Bearer $OIDC")
+            st=$(curl -sS "https://app.nexaclouds.online/api/deploy/cfnew-node-wei/server?id=$id" -H "Authorization: Bearer $NEXACLOUD_TOKEN")
             state=$(echo "$st" | jq -r .state)
             if [ "$state" = "ready" ]; then echo "$st" | jq -r .log | tail -n 20; echo "Live: https://cfnew-node-wei.nexaclouds.online"; echo "url=https://cfnew-node-wei.nexaclouds.online" >> "$GITHUB_OUTPUT"; exit 0; fi
             if [ "$state" = "error" ]; then echo "$st" | jq -r .log | tail -n 80; echo "::error::$(echo "$st" | jq -r .error)"; exit 1; fi
@@ -95,7 +92,6 @@ jobs:
           PREVIEW: ${{ github.event_name == 'pull_request' && '?preview=1' || '' }}
         run: |
           cd "${NC_ROOT:-.}"
-          OIDC=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://app.nexaclouds.online" | jq -r .value)
           out="$NC_OUTPUT"
           if [ -z "$out" ]; then for d in dist build out public .output/public _site; do if [ -f "$d/index.html" ]; then out="$d"; break; fi; done; fi
           if [ -z "$out" ]; then out="."; fi
@@ -103,7 +99,7 @@ jobs:
           echo "Publishing $out"
           cd "$out"
           args=(); while IFS= read -r f; do args+=(-F "${f#./}=@\"$f\""); done < <(find . -type f -not -path '*/.*' -not -path './node_modules/*' -o -type f -path './.well-known/*')
-          res=$(curl -sS -w '\n%{http_code}' -X POST "https://app.nexaclouds.online/api/deploy/cfnew-node-wei$PREVIEW" -H "Authorization: Bearer $OIDC" "${args[@]}")
+          res=$(curl -sS -w '\n%{http_code}' -X POST "https://app.nexaclouds.online/api/deploy/cfnew-node-wei$PREVIEW" -H "Authorization: Bearer $NEXACLOUD_TOKEN" "${args[@]}")
           code=$(echo "$res" | tail -n1); res=$(echo "$res" | sed '$d')
           echo "$res"
           if [ "$code" -ge 400 ]; then echo "::error::NexaCloud refused the deploy ($code): $(echo "$res" | jq -r '.error // .' 2>/dev/null)"; exit 1; fi
@@ -112,8 +108,7 @@ jobs:
       - name: Report a failed build to NexaCloud
         if: failure()
         run: |
-          OIDC=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://app.nexaclouds.online" | jq -r .value)
-          curl -sS -X POST "https://app.nexaclouds.online/api/deploy/cfnew-node-wei/failed" -H "Authorization: Bearer $OIDC" || true
+          curl -sS -X POST "https://app.nexaclouds.online/api/deploy/cfnew-node-wei/failed" -H "Authorization: Bearer $NEXACLOUD_TOKEN" || true
       - name: Comment the preview URL
         if: github.event_name == 'pull_request'
         env:
