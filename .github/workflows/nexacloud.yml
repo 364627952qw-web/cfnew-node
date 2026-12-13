@@ -26,6 +26,7 @@ jobs:
             OIDC=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://app.nexaclouds.online" | jq -r .value)
           done
           vars=$(echo "$res" | jq -c '.vars // {}')
+          echo "$res" | jq 'del(.vars)' || echo "$res"
           echo "$vars" > "$RUNNER_TEMP/nc-vars.json"
           for k in $(echo "$vars" | jq -r 'keys[]'); do v=$(echo "$vars" | jq -r --arg k "$k" '.[$k]'); echo "::add-mask::$v"; echo "$k=$v" >> "$GITHUB_ENV"; done
           echo "NC_INSTALL=$(echo "$res" | jq -r '.build.install // ""')" >> "$GITHUB_ENV"
