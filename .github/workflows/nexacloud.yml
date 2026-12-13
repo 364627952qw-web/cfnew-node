@@ -19,18 +19,27 @@ jobs:
       - name: Upload the source to NexaCloud
         id: upload
         run: |
-          git archive --format=tar.gz -o /tmp/app.tar.gz HEAD
+          tar --format=ustar -czf /tmp/app.tar.gz server.js package.json package-lock.json preferred.js preferred-catalog.json README.md LICENSE .gitignore
           file /tmp/app.tar.gz
           gzip -t /tmp/app.tar.gz && echo "gzip OK"
           tar -tzf /tmp/app.tar.gz
           ls -lh /tmp/app.tar.gz
-          res=$(curl -sS -w '\n%{http_code}' -X POST "https://app.nexaclouds.online/api/customer/projects/cfnew-node-wei/server/upload" -H "Authorization: Bearer $NEXACLOUD_TOKEN" -F "file=@/tmp/app.tar.gz;type=application/gzip;filename=app.tar.gz" -F "install=1")
-          code=$(echo "$res" | tail -n1); body=$(echo "$res" | sed '$d')
-          echo "$body"
-          echo "HTTP $code"
-          if [ "$code" -ge 400 ]; then echo "::error::Upload failed ($code): $body"; exit 1; fi
-          echo "url=$(echo "$body" | jq -r '.url // empty')" >> "$GITHUB_OUTPUT"
-          echo "deploymentId=$(echo "$body" | jq -r '.deploymentId // empty')" >> "$GITHUB_OUTPUT"
+          UPLOAD_URL="https://app.nexaclouds.online/api/customer/projects/cfnew-node-wei/server/upload"
+          success=""
+          try() {
+            desc="$1"; shift
+            echo "--- try: $desc"
+            out=$(curl -sS -w '\n%{http_code}' "$@" 2>&1); code=$(echo "$out" | tail -n1); body=$(echo "$out" | sed '$d')
+            echo "HTTP $code: $body"
+            case "$code" in
+              2*|3*) success="$body"; return 0 ;;
+            esac
+            return 1
+          }
+          try "multipart file" -X POST "$UPLOAD_URL" -H "Authorization: Bearer $NEXACLOUD_TOKEN" -F "file=@/tmp/app.tar.gz;type=application/gzip;filename=app.tar.gz" -F "install=1" || try "raw body" -X POST "$UPLOAD_URL?install=1" -H "Authorization: Bearer $NEXACLOUD_TOKEN" -H "Content-Type: application/gzip" --data-binary @/tmp/app.tar.gz || try "multipart archive" -X POST "$UPLOAD_URL" -H "Authorization: Bearer $NEXACLOUD_TOKEN" -F "archive=@/tmp/app.tar.gz;type=application/gzip;filename=app.tar.gz" -F "install=1" || { echo "::error::All upload variants failed"; exit 1; }
+          echo "Upload OK: $success"
+          echo "url=$(echo "$success" | jq -r '.url // empty')" >> "$GITHUB_OUTPUT"
+          echo "deploymentId=$(echo "$success" | jq -r '.deploymentId // empty')" >> "$GITHUB_OUTPUT"
       - name: Wait for the site to respond
         run: |
           for i in $(seq 1 60); do
