@@ -19,9 +19,12 @@ jobs:
       - name: Upload the source to NexaCloud
         id: upload
         run: |
-          tar --exclude=.git -czf /tmp/app.tar.gz .
+          tar --exclude=.git --exclude=.github -czf /tmp/app.tar.gz .
+          file /tmp/app.tar.gz
+          gzip -t /tmp/app.tar.gz && echo "gzip OK"
+          tar -tzf /tmp/app.tar.gz | head -n 20
           ls -lh /tmp/app.tar.gz
-          res=$(curl -sS -w '\n%{http_code}' -X POST "https://app.nexaclouds.online/api/customer/projects/cfnew-node-wei/server/upload" -H "Authorization: Bearer $NEXACLOUD_TOKEN" -F "file=@/tmp/app.tar.gz" -F "install=1")
+          res=$(curl -sS -w '\n%{http_code}' -X POST "https://app.nexaclouds.online/api/customer/projects/cfnew-node-wei/server/upload" -H "Authorization: Bearer $NEXACLOUD_TOKEN" -F "file=@/tmp/app.tar.gz;type=application/gzip;filename=app.tar.gz" -F "install=1")
           code=$(echo "$res" | tail -n1); body=$(echo "$res" | sed '$d')
           echo "$body"
           echo "HTTP $code"
